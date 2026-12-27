@@ -420,6 +420,7 @@
 | 预览播放器（#183） | **桌面重写**（ExoPlayer → JavaFX）：MP4 走本地回环代理（注入 `Referer`/`UA`/`Cookie` + Range 透传）；HLS 走自研 TS→fMP4 重封装并写本地增长文件实现边下边播（jfxmedia 不播 m3u8、也不吃 HTTP fMP4）。控制条常显：播放/暂停、进度、倍速、静音、全屏 |
 | 抖音隐藏 WebView（#183） | `HeadlessWebView` 重写为 JCEF 隐藏浏览器 + `CefMessageRouter`（`cefQuery` 回传替代 `evaluateJavascript` 回调），仅在 SSR 路线失败时兜底 |
 | 图标 48→40dp（#185） | 视频平台 Logo 40dp；网盘账号头像 48→40dp 对齐 |
+| 网盘品牌图标（#29） | 复用手机端 `res/drawable/logo_*.png` 打包进 `resources/platform_logos/`（随应用分发、不联网加载，来源映射见 `ui/items/PlatformLogos.kt` KDoc）；网盘卡片列表/网格视图统一改为 40dp 图标，未登录整体降透明度，未知平台退回文字首字 |
 | 版本 1.3.0（#186） | `version.txt` / 构建版本号 1.3.0 |
 | 删除弹窗整行可点（#204） | 下载页「删除任务」「删除全部」弹窗的「同时删除本地文件」改为整行 `toggleable`（`Role.Checkbox`），点文字也能切换 |
 | 动效降级（跨里程碑约束） | 新增 `MotionPolicy` + `Motion`：`软件渲染 || 用户开关` 时关闭主 Tab 位移（仅 ≤80ms 淡入）、目录切换淡入时长归零、列表 `animateItem` 关闭、引导页无限漂移改静态、返回顶部按钮缩放取消；设置 → 主题与外观 → 动效 新增「减少动画」开关（持久化、即时生效） |
@@ -453,6 +454,7 @@
 | 打包后一点预览就提示「该视频暂时无法在线预览」 | jlink 运行时镜像缺 `jdk.httpserver`，`com.sun.net.httpserver.HttpServer` 加载即 `NoClassDefFoundError`，回环代理起不来 | `portable-package.ps1` 与 `build.gradle.kts` 的模块清单补 `jdk.httpserver` |
 | 补完模块后播放报 `ERROR_MEDIA_INVALID` | `LoopbackMediaProxy` 用 `resp.body.contentLength()` 取长度；OkHttp 的 HEAD 响应 body 为空（=0），于是对 HEAD 回了 `Content-Length: 0`，GStreamer 据此判定媒体为空 → 无效媒体 | 长度改为优先取上游 `Content-Length` 响应头。实测同一 B 站 durl：修复前 `ERROR_MEDIA_INVALID`，修复后 `READY duration=212394ms` 并正常播放 |
 | 打包后播放器直接初始化失败 `jdk/swing/interop/SwingInterOpUtils` | javafx.swing 的 `module-info` 要求 `jdk.unsupported.desktop`，jlink 同样探测不到 | 模块清单补 `jdk.unsupported.desktop` |
+| 闪屏后无主窗口、单实例进程残留（#162） | 用户 `~/.accessibility.properties` 启用 `AccessBridge` 时 AWT 会加载 `com.sun.java.accessibility.AccessBridge`，jlink 运行时缺 `jdk.accessibility` → 启动即 `ClassNotFoundException` | 模块清单补 `jdk.accessibility` |
 
 ### 9.16 本次对齐（上游 `4bd22e4` / #206）
 
@@ -478,8 +480,46 @@
 | 认证备份的 Android auto-backup 规则（`AuthBackupManager` 里的 XML 片段） | **不适用**：桌面备份走文件导入导出 |
 | 调试页「重连」文案与按钮 | 桌面已有等价入口，仅同步判据与日志文本（「手动抢占」→「手动重连」） |
 
+### 9.17 手机端修复移植（部分，上游 `4bd22e4..ae85eb0`）
+
+| 上游提交 | 桌面对应改动 |
+| --- | --- |
+| `35f6c46`（#331） | `LogRedactor.secretAssignment` 支持认证方案前缀（`Bearer`/`Basic`/`token` + 凭证）一起打码，补回归用例 |
+| `efed58f`（#330） | `DownloadPathPolicy.sanitize` 按 trim 后判断 `.` / `..`，堵住带空白的目录穿越 |
+| `ae85eb0`（#353） | `LanzouApi.jsVar` 取最后一个非空赋值并加变量名左边界；新增 `LanzouJsVarTest`（5 条） |
+| `122edbb`（#335） | `VideoLinkParser` 兼容 B 站语言路径（`/zh-Hant/video/...`） |
+| `4bc9260`（#228，仅域名部分） | `ShareLinkParser` / `LanzouConstants` 域名族补 `lanzn`；下载文件名归一化（#215）未移植 |
+| `c0683e3`（#315） | 百度 `deleteFile` 补站内 Referer；`getShareDownloadLink` 临时转存清理改 `finally` 并写诊断日志 |
+| `723e22c`（#317） | 百度登录保存：`fetchNickname` 区分失败（null）与空昵称，校验失败不再用默认昵称落库；Cookie 需 BDUSS+STOKEN |
+| `0ed4357`（#318） | 星海 / 迅雷口令 HTTP 5xx 统一提示「口令解析服务暂时不可用，请稍后重试」 |
+| `a7941ba`（#320） | 暂停不再覆盖 COMPLETED / FAILED；合并 commit 后的完成记账放入 `NonCancellable` |
+| `fbcbd0b`（#229，仅翻页部分） | `GuangYaApi.listShareFiles` 翻页三级回落（hasMore → total/游标偏移 → 满页+游标）；蓝奏文件夹成员下载、短信登录设备未移植 |
+| 未移植 | 微信解析（#296）、解析历史（#337）、控制中心磁贴（#265）、小红书多码流（#325）、B 站多 P（桌面已有 #88）、多语言（#247）、下载文件名归一化（#215）等 |
+
+### 9.18 百度网盘下载与登录（上游 #240）
+### 9.18 桌面端新增（非手机端移植）
+
+| 内容 | 桌面实现 |
+| --- | --- |
+| GitHub 浏览器登录 + 私有仓库只读访问（#168 / #29） | `GitHubDeviceAuth`（GitHub App Device Flow，无 client secret）+ `GitHubDownloadAuth`（仅对 `https://api.github.com/repos/` 的 GET/HEAD 附加凭证，私有下载不走镜像）+ `GitHubSignInDialog`；登录后 `/user/repos?visibility=all` 列私有/协作/组织仓库，修复子目录下载漏父路径与空格编码 |
+| 偏好统一本地文件 + 便携版迁移（#78） | 所有版本不再写注册表：`FilePreferencesFactory` 把 `java.util.prefs` 存为 `.properties`（安装版 `%USERPROFILE%\.yunx-desktop\prefs`，便携版 `<程序目录>/data/prefs`）；旧注册表配置两次启动迁移（首次迁移并提示重启，二次校验清单完整性后删除 `HKCU\Software\JavaSoft\Prefs\yunx`） |
+| 网盘品牌图标（#29） | 见 9.17 上方的「网盘品牌图标」条目 |
 
 
+来源：[CYQawa/YunX#240](https://github.com/CYQawa/YunX/pull/240)，移植基于 PR 的
+`4484dffd8540ef5ec9b3ce073f300dff7883ae5b`。
+
+| 上游内容 | macOS 实现 |
+| --- | --- |
+| 百度登录与下载签名修复 | Pan 域完整 Cookie 筛选、服务端登录验证、按账号隔离缓存、动态 `rand/psign`、用户与设备参数派生；保留桌面个人盘 API 与重试机制 |
+| Seed / POP / TPDATA 下载 | 移植 JVM 协议、分片解密和 CRC / MD5 校验；控制面只允许百度域名（Seed 主机无 TLS 端口，按原协议走 http，请求体为 AES 加密包），POP 节点只允许公网单播地址（防 SSRF）；仅建立出站下载连接，先关闭上传能力再查询节点 |
+| CDN / P2P 下载模式及慢节点配置 | 中文设置接入现有 macOS 设置页；百度 P2P 模式与其 CDN 回退使用内置下载器 |
+| 暂停续传与回退 | 复用桌面全局限速、缓存空间保护与保存目录；保留并发变更前的分片计划和 CDN 回退后的缓存 / 直写进度 |
+| 桌面凭证持久化 | P2P 快照使用现有 AES-GCM 凭证机制加密，重启可恢复。日志对快照脱敏，任务菜单仅在用户确认后复制解密的快照。 |
+| 多账号备用源 | HTTP 下载使用各个 P2P 快照的明文 CDN 地址及对应账号请求头，避免把专用快照交给普通 HTTP 下载器 |
+
+多语言资源按需求跳过；Android WebView 和明文网络配置改由 JCEF、JVM 网络实现承担。
+增加固定密码学向量、手工协议帧、MockWebServer、SQLite 浏览器 Cookie 及内存任务 DAO 的离线回归测试。
 
 
 
